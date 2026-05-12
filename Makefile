@@ -27,8 +27,13 @@ cmp ?= docker compose
 
 # ----- build images
 
+# make build FLASKBASE_TAG=latest -> build on a local tapis/flaskbase (default: Dockerfile's pin)
+FLASKBASE_TAG ?=
+FLASKBASE_DEFAULT = $(shell sed -n 's/^ARG FLASKBASE_TAG=//p' Dockerfile)
+
 build.api:
-	cd $(cwd); touch service.log; chmod a+w service.log; docker build -t tapis/$(api) .;
+	@echo "build.api on tapis/flaskbase:$(or $(FLASKBASE_TAG),$(FLASKBASE_DEFAULT))$(if $(FLASKBASE_TAG), (override; Dockerfile: $(FLASKBASE_DEFAULT)))"
+	cd $(cwd); touch service.log; chmod a+w service.log; docker build $(if $(FLASKBASE_TAG),--build-arg FLASKBASE_TAG=$(FLASKBASE_TAG)) -t tapis/$(api) .;
 
 build.migrations:
 	cd $(cwd); docker build -f Dockerfile-migrations -t tapis/$(api)-migrations .

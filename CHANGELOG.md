@@ -4,9 +4,37 @@ All notable changes to this project will be documented in this file.
 ## 26Q4.0
 ### Breaking Changes:
 - App token is generated each startup by default. This will invalidate active sessions during upgrade.
+- Image builds on `tapis/flaskbase:26.4.0` (Python 3.12, tapipy/tapisservice 26.4.0);
+  was flaskbase 1.9.0 (Python 3.8).
+- LDAP over SSL now verifies the server certificate (chain against the image's CA bundle,
+  and hostname) instead of ldap3's default of no verification. A tenant LDAP whose cert
+  does not chain to a public CA, or does not name the configured host, fails to bind;
+  `LDAP_TLS_VERIFY=false` restores the old behavior. A warning is logged once per host
+  when LDAP runs without TLS or without verification.
 
 ### New Features:
-- Improved support for 3rd party identity providers 
+- Improved support for 3rd party identity providers
+- LDAP TLS logging: the effective settings at startup (verification, cipher list and whether
+  `LDAP_TLS_CIPHERS` overrides it), the negotiated protocol and cipher once per host, and on a
+  failed handshake the likely cause (CA chain, hostname, no common cipher, plain port).
+- `LDAP_TLS_VERIFY` / `LDAP_TLS_CIPHERS` are validated: a value that is not true/false, or a
+  cipher list that selects nothing (which ldap3 silently replaced with Python's defaults), falls
+  back to the secure default and logs an error.
+- `FLASKBASE_TAG` build arg: `make build FLASKBASE_TAG=latest` builds on a locally built
+  flaskbase (tapipy-tapisservice `make build-flask-local`).
+- OpenAPI spec: filled in missing fields (client `owner`/`tenant_id`/`active`, an
+  include-inactive clients query param, profile LDAP fields such as `dn`/`given_name`,
+  device-code expiry as `date-time`); fixed the `DeviceCodeResposne` schema name.
+
+### Bug fixes:
+- LDAP binds to ldap.tacc.utexas.edu failed on Python 3.10+ (handshake failure): it offers
+  only RSA key exchange, which Python's default cipher list excludes. LDAP TLS now allows
+  Python's forward-secret suites plus only the two RSA AES-GCM suites (no CBC/SHA1;
+  `LDAP_TLS_CIPHERS` overrides) and sends SNI.
+  testldap.tacc.utexas.edu's SSL.com cert verifies only with the 3.12 image's newer CAs.
+- Dockerfile: tapipy chmod path no longer hardcodes `python3.8`.
+- Test image uses pytest 8; pytest 5.1 does not run on Python 3.10+.
+
 
 ## 26Q3
 ### Breaking Changes:

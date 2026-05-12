@@ -1,6 +1,10 @@
-from ldap3 import Server, Connection
-from ldap3.core.exceptions import LDAPBindError
+from ldap3 import Server, Connection, Tls
+from ldap3.core.exceptions import LDAPBindError, LDAPSocketOpenError
 import json
+import logging
+import os
+import ssl
+from urllib.parse import urlparse
 
 from service import tenants, MIGRATIONS_RUNNING
 from service.errors import InvalidPasswordError, InvalidTenantUserError
@@ -15,6 +19,70 @@ from tapisservice.logs import get_logger
 
 logger = get_logger(__name__)
 
+# Python's forward-secret defaults plus the two RSA-key-exchange AES-GCM suites:
+# ldap.tacc.utexas.edu offers only AES256-GCM-SHA384 (no ECDHE), which Python >= 3.10
+# excludes. Leaves out CBC/SHA1 suites. Does not affect TLS 1.3 (testldap negotiates 1.3).
+LDAP_TLS_CIPHERS = ("ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20:"
+                    "AES256-GCM-SHA384:AES128-GCM-SHA256")
+_TRUE, _FALSE = ("1", "true", "yes", "on"), ("0", "false", "no", "off")
+
+
+def ldap_tls_settings(environ=os.environ):
+    """
+    LDAP_TLS_VERIFY / LDAP_TLS_CIPHERS -> (verify, ciphers, description, problems).
+    A value that cannot be used falls back to the secure default and is reported in problems:
+    a typo never turns verification off, and never swaps the cipher list (ldap3 ignores a list
+    that selects nothing and uses Python's defaults, which ldap.tacc.utexas.edu rejects).
+    """
+    problems = []
+    raw = environ.get("LDAP_TLS_VERIFY", "true").strip().lower()
+    verify = raw not in _FALSE
+    if raw not in _TRUE + _FALSE:
+        problems.append(f"LDAP_TLS_VERIFY={raw!r} is not true/false; verifying certificates.")
+    ciphers = environ.get("LDAP_TLS_CIPHERS")
+    if ciphers is None:
+        return verify, LDAP_TLS_CIPHERS, "built-in list", problems
+    if not ciphers.strip():
+        return verify, None, "Python defaults (LDAP_TLS_CIPHERS is empty)", problems
+    try:
+        ssl.create_default_context().set_ciphers(ciphers)
+    except ssl.SSLError:
+        problems.append(f"LDAP_TLS_CIPHERS={ciphers!r} selects no cipher; using the built-in list.")
+        return verify, LDAP_TLS_CIPHERS, "built-in list", problems
+    return verify, ciphers, f"LDAP_TLS_CIPHERS={ciphers!r} (overrides the built-in list)", problems
+
+
+def ldap_tls_hint(error):
+    """An ldap3 socket error -> what to check, for the TLS failures we know; else None."""
+    s = str(error)
+    if "CERTIFICATE_VERIFY_FAILED" in s:
+        return ("the server certificate does not chain to a CA in the image's bundle (self-signed, "
+                "private CA or missing intermediate)")
+    if "doesn't match" in s or "no appropriate commonName" in s:
+        return "the server certificate does not name this host (use the name on the cert, not an IP or alias)"
+    if "HANDSHAKE_FAILURE" in s or "NO_SHARED_CIPHER" in s or "NO_CIPHERS" in s:
+        return (f"no TLS version or cipher in common; the server may need a suite outside the active list "
+                f"({LDAP_TLS_DESCRIPTION}), or TLS < 1.2")
+    if "WRONG_VERSION_NUMBER" in s or "UNSUPPORTED_PROTOCOL" in s:
+        return "the port may not speak TLS (ldap_use_ssl on a plain LDAP port?), or only TLS < 1.2"
+    return None
+
+
+# read once: the startup log shows the effective settings, so an override is never silent
+LDAP_TLS_VERIFY, LDAP_TLS_ACTIVE_CIPHERS, LDAP_TLS_DESCRIPTION, _problems = ldap_tls_settings()
+for _p in _problems:
+    logger.error(_p)
+logger.info(f"LDAP TLS: certificate verification "
+            f"{'on (chain + hostname)' if LDAP_TLS_VERIFY else 'OFF (LDAP_TLS_VERIFY)'}; TLS >= 1.2; "
+            f"ciphers: {LDAP_TLS_DESCRIPTION}.")
+_ldap_logged = set()
+
+
+def _log_once(key, level, msg):
+    if key not in _ldap_logged:
+        _ldap_logged.add(key)
+        logger.log(level, msg)
+
 
 def get_ldap_connection(ldap_server, ldap_port, bind_dn, bind_password, use_ssl=True):
     """
@@ -26,8 +94,29 @@ def get_ldap_connection(ldap_server, ldap_port, bind_dn, bind_password, use_ssl=
     :param use_ssl: Whether to use SSL when connecting to the LDAP server.
     :return:
     """
-    server = Server(ldap_server, port=ldap_port, use_ssl=use_ssl)
-    conn = Connection(server, bind_dn, bind_password, auto_bind=True)
+    # TLS: CERT_REQUIRED (ldap3's default is CERT_NONE) -- ldap3 then checks both the chain
+    # (system CAs) and that the cert names the server host. TLS >= 1.2 (Python's default
+    # context). Settings: ldap_tls_settings().
+    host = urlparse(ldap_server).hostname or ldap_server
+    if not use_ssl or not LDAP_TLS_VERIFY:
+        _log_once(("insecure", host), logging.WARNING,
+                  f"LDAP to {host} is {'not using TLS' if not use_ssl else 'not verifying the certificate'}; "
+                  f"bind credentials are exposed to the network path.")
+    tls = Tls(validate=ssl.CERT_REQUIRED if LDAP_TLS_VERIFY else ssl.CERT_NONE,
+              sni=host,
+              ciphers=LDAP_TLS_ACTIVE_CIPHERS)
+    server = Server(ldap_server, port=ldap_port, use_ssl=use_ssl, tls=tls)
+    try:
+        conn = Connection(server, bind_dn, bind_password, auto_bind=True)
+    except LDAPSocketOpenError as e:
+        hint = ldap_tls_hint(e) if use_ssl else None
+        if hint:
+            logger.error(f"LDAP TLS to {host}:{ldap_port} failed: {hint}. ({str(e)[:300]})")
+        raise
+    if use_ssl:
+        sock = getattr(conn, "socket", None)
+        if sock is not None and hasattr(sock, "cipher"):
+            _log_once(("tls", host), logging.INFO, f"LDAP TLS to {host}: {sock.version()} {sock.cipher()[0]}.")
     return conn
 
 
