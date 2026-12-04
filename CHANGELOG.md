@@ -1,6 +1,13 @@
 # Change Log
 All notable changes to this project will be documented in this file.
 
+## 26Q4.0
+### Breaking Changes:
+- App token is generated each startup by default. This will invalidate active sessions during upgrade.
+
+### New Features:
+- Improved support for 3rd party identity providers 
+
 ## 26Q3
 ### Breaking Changes:
 - None
