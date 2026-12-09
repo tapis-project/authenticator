@@ -20,12 +20,12 @@ depends_on = None
 def upgrade():
     pass
     conn = op.get_bind()
-    conn.execute("ALTER TABLE public.device_codes ALTER COLUMN username DROP NOT NULL;")
-    conn.execute("ALTER TABLE public.device_codes ALTER COLUMN verification_uri TYPE varchar(500);")
+    conn.execute(sa.text("ALTER TABLE public.device_codes ALTER COLUMN username DROP NOT NULL;"))
+    conn.execute(sa.text("ALTER TABLE public.device_codes ALTER COLUMN verification_uri TYPE varchar(500);"))
 
 
 def downgrade():
     conn = op.get_bind()
-    conn.execute("ALTER TABLE public.device_codes ALTER COLUMN username ADD NOT NULL;")
-    conn.execute("ALTER TABLE public.device_codes ALTER COLUMN verification_uri TYPE varchar(80);")
+    conn.execute(sa.text("ALTER TABLE public.device_codes ALTER COLUMN username ADD NOT NULL;"))
+    conn.execute(sa.text("ALTER TABLE public.device_codes ALTER COLUMN verification_uri TYPE varchar(80);"))
 
