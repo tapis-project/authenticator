@@ -271,7 +271,9 @@ class TenantConfigsCache(object):
 # singleton cache object -- when migrations are running the TenantConfig relations in Postgres could not
 # exist
 try:
-    tenant_configs_cache = TenantConfigsCache()
+    # Flask-SQLAlchemy 3.x requires an application context for any db access, including at import time.
+    with app.app_context():
+        tenant_configs_cache = TenantConfigsCache()
 except Exception as e:
     if not MIGRATIONS_RUNNING:
         logger.error(f"got exception trying to load tenant configs cache and migrations were NOT running."
@@ -1063,8 +1065,10 @@ token_webapp_clients = {}
 if conf.populate_all_clients:
     logger.debug("populating all clients...")
     # generate a client for every tenant assigned to this instance -
-    for tenant_id in conf.tenants:
-        local_client, client, tapis_ui_client = create_clients_for_tenant(tenant_id)
-        token_webapp_clients[f'local.{tenant_id}'] = local_client
-        token_webapp_clients[tenant_id] = client
-        token_webapp_clients[f'tapisui.{tenant_id}'] = tapis_ui_client
+    # (Flask-SQLAlchemy 3.x requires an application context for the db access in create_clients_for_tenant)
+    with app.app_context():
+        for tenant_id in conf.tenants:
+            local_client, client, tapis_ui_client = create_clients_for_tenant(tenant_id)
+            token_webapp_clients[f'local.{tenant_id}'] = local_client
+            token_webapp_clients[tenant_id] = client
+            token_webapp_clients[f'tapisui.{tenant_id}'] = tapis_ui_client

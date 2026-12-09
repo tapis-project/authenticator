@@ -26,30 +26,34 @@ def authnz_for_authenticator():
 
 
 # db and migrations ----
-db.init_app(app)
+# note: db is already bound to app in models.py (SQLAlchemy(app, ...)); Flask-SQLAlchemy 3.x raises if init_app
+# is called again on the same app.
 migrate = Migrate(app, db)
 
 
 # create the initial tenantconfig objects for all tenants assigned to this authenticator if they do not exist
 # don't run this during migrations
 if not MIGRATIONS_RUNNING:
-    logger.info("running initialization code.")
-    initialize_code_has_run = True
-    run_initialize_code = True
-    # initialize the tenant configs
-    for tenant_id in conf.tenants:
-        result = initialize_tenant_configs(tenant_id)
-        if not result:
-            break
+    # Flask-SQLAlchemy 3.x requires an application context for any db access.
+    with app.app_context():
+        logger.info("running initialization code.")
+        initialize_code_has_run = True
+        run_initialize_code = True
+        # initialize the tenant configs
+        for tenant_id in conf.tenants:
+            result = initialize_tenant_configs(tenant_id)
+            if not result:
+                break
 
-    # initialize the test LDAP ---
-    if result and conf.populate_dev_ldap:
-        # check that a tenant id was configure:
-        if not conf.dev_ldap_tenant_id:
-            msg = "Set populate_dev_ldap but did not set the dev_ldap_tenant_id. Quitting now..."
-            logger.error(msg)
-            BaseTapisError(msg)
-        populate_test_ldap(tenant_id=conf.dev_ldap_tenant_id)
+        # initialize the test LDAP ---
+        if result and conf.populate_dev_ldap:
+            # check that a tenant id was configure:
+            if not conf.dev_ldap_tenant_id:
+                msg = "Set populate_dev_ldap but did not set the dev_ldap_tenant_id. Quitting now..."
+                logger.error(msg)
+                BaseTapisError(msg)
+            populate_test_ldap(tenant_id=conf.dev_ldap_tenant_id)
+
 
 # flask restful API object ----
 api = TapisApi(app, errors=flask_errors_dict)
