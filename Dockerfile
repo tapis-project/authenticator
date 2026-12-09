@@ -6,7 +6,7 @@ RUN pip install -r /home/tapis/requirements.txt
 
 # give tapis permissions to write to tapipy -- this is important if you want tapipy to download more
 # recent specs.
-RUN chmod -R a+w /usr/local/lib/python3.8/site-packages/tapipy/
+RUN chmod -R a+w /usr/local/lib/python3.12/site-packages/tapipy/
 
 COPY configschema.json /home/tapis/configschema.json
 COPY config-local.json /home/tapis/config.json
