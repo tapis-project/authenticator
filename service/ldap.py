@@ -1,4 +1,4 @@
-from ldap3 import Server, Connection
+from ldap3 import Server, Connection, Tls
 from ldap3.core.exceptions import LDAPBindError
 import json
 
@@ -15,6 +15,8 @@ from tapisservice.logs import get_logger
 
 logger = get_logger(__name__)
 
+LDAP_TLS_CIPHERS = 'DEFAULT:AES256-GCM-SHA384'
+
 
 def get_ldap_connection(ldap_server, ldap_port, bind_dn, bind_password, use_ssl=True):
     """
@@ -26,7 +28,12 @@ def get_ldap_connection(ldap_server, ldap_port, bind_dn, bind_password, use_ssl=
     :param use_ssl: Whether to use SSL when connecting to the LDAP server.
     :return:
     """
-    server = Server(ldap_server, port=ldap_port, use_ssl=use_ssl)
+    # Some LDAP servers (e.g., ldap.tacc.utexas.edu) only offer the static-RSA suite AES256-GCM-SHA384, which the
+    # default cipher list of the OpenSSL (3.5.x) in the python:3.12 base image does not include, causing "handshake failure".
+    # Add it to the defaults so modern suites are still preferred wherever the server supports them. Certificate
+    # validation behavior is unchanged (ldap3's default). Remove once the servers offer ECDHE suites.
+    tls = Tls(ciphers=LDAP_TLS_CIPHERS) if use_ssl else None
+    server = Server(ldap_server, port=ldap_port, use_ssl=use_ssl, tls=tls)
     conn = Connection(server, bind_dn, bind_password, auto_bind=True)
     return conn
 
