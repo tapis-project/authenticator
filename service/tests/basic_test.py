@@ -35,6 +35,16 @@ def client():
     return app.test_client()
 
 
+@pytest.fixture(autouse=True)
+def app_context():
+    """
+    Flask-SQLAlchemy 3.x requires an application context for any db access, including the direct db access done
+    in many of these tests (tenant_configs_cache, models.db.session, etc.).
+    """
+    with app.app_context():
+        yield
+
+
 @pytest.fixture(scope="module")
 def init_db():
     with app.app_context():
